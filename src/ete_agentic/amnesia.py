@@ -354,5 +354,5 @@ if __name__ == "__main__":
     print(f"retention obligations (72h zones):    {len(adj['retention_obligations'])}")
     print(f"violations (unlawful memory):         {len(adj['violations'])}")
     cert = adj["purge_certificates"][0]
-    print(f"certificate verifies independently:   {verify_manifest(cert)}")
+    print(f"certificate consistent (key not pinned): {verify_manifest(cert)}")
     print(json.dumps(cert, indent=2, ensure_ascii=False)[:900])

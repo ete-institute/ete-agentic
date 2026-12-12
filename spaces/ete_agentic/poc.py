@@ -201,8 +201,11 @@ def trace_accountability(g: nx.DiGraph, agent_id: str) -> list[str]:
 # Stage 4 · Evidence manifest + signature · 证据契约与签名
 # ----------------------------------------------------------------------------
 # cryptography: canonical JSON -> sha256 digest -> Ed25519 detached
-# signature. verify_manifest() is what a third party runs; tampering
-# with one byte fails verification.
+# signature. verify_manifest() is what a third party runs. Changing one
+# byte fails verification; but the public key travels inside the manifest,
+# so anyone can edit a manifest and re-sign it with a key of their own.
+# Only a check against a key the verifier already trusts (trusted_public_key,
+# obtained separately from the signer) rules that out.
 # ============================================================================
 
 
@@ -254,22 +257,30 @@ class EvidenceSigner:
         }
 
 
-def verify_manifest(manifest: dict[str, Any]) -> bool:
-    """Third-party verification: recompute digest, check signature."""
+def verify_manifest(manifest: dict[str, Any], trusted_public_key: str | None = None) -> bool:
+    """Third-party verification: recompute digest, check signature.
+
+    Without trusted_public_key this proves only that the manifest is
+    unchanged since whoever holds the embedded key signed it: a forger who
+    edits the manifest and re-signs it with their own key also passes.
+    Pass the signer's public key (hex), obtained out of band, to rule that
+    out. A malformed manifest returns False rather than raising.
+    """
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-    body = {k: v for k, v in manifest.items() if k not in ("digest", "signature")}
-    payload = canonical(body)
-    if "sha256:" + hashlib.sha256(payload).hexdigest() != manifest["digest"]:
-        return False
-    pub = Ed25519PublicKey.from_public_bytes(
-        bytes.fromhex(manifest["signature"]["public_key"])
-    )
     try:
+        body = {k: v for k, v in manifest.items() if k not in ("digest", "signature")}
+        payload = canonical(body)
+        if "sha256:" + hashlib.sha256(payload).hexdigest() != manifest["digest"]:
+            return False
+        key_hex = manifest["signature"]["public_key"]
+        if trusted_public_key is not None and key_hex.lower() != trusted_public_key.lower():
+            return False
+        pub = Ed25519PublicKey.from_public_bytes(bytes.fromhex(key_hex))
         pub.verify(bytes.fromhex(manifest["signature"]["value"]), payload)
         return True
-    except InvalidSignature:
+    except (InvalidSignature, KeyError, TypeError, ValueError, AttributeError):
         return False
 
 
@@ -321,7 +332,7 @@ def main() -> dict[str, Any]:
         sources=[f["source"] for f in fixes[:1]] + [f"telemetry:{len(fixes)}-fix-track"],
     )
     _log("SECURE", f"Evidence manifest signed · {manifest['digest'][:23]}... · ed25519", G)
-    _log("VERIFY", f"Independent re-verification: {verify_manifest(manifest)}", G)
+    _log("VERIFY", f"Re-verification against the signer's key: {verify_manifest(manifest, signer.public_key_hex())}", G)
 
     print(f"\n{DIM}--- EVIDENCE MANIFEST (C2PA-shaped, third-party re-runnable) ---{END}")
     print(json.dumps(manifest, indent=2, ensure_ascii=False))

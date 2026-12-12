@@ -72,10 +72,12 @@ def run_airspace_audit() -> tuple[str, str]:
     if events:
         chain = trace_accountability(corporate_hierarchy(), events[0].payload["agent_id"])
         lines.append("[ AUDIT] accountability: " + "  >  ".join(chain))
-        manifest = EvidenceSigner().sign_manifest(
+        signer = EvidenceSigner()
+        manifest = signer.sign_manifest(
             events[0], chain, trust, sources=[fixes[0]["source"]])
         lines.append(f"[SECURE] manifest signed · {manifest['digest'][:26]}...")
-        lines.append(f"[VERIFY] independent re-verification: {verify_manifest(manifest)}")
+        lines.append(f"[VERIFY] re-verification against the signer's key: "
+                     f"{verify_manifest(manifest, signer.public_key_hex())}")
         manifest_json = json.dumps(manifest, indent=2, ensure_ascii=False)
     return "\n".join(lines), manifest_json
 
@@ -95,7 +97,7 @@ def run_twb_audit(file) -> tuple[str, str]:
     manifest_json = ""
     if audit.manifest:
         lines.append(f"[SECURE] manifest signed · {audit.manifest['digest'][:26]}...")
-        lines.append(f"[VERIFY] independent re-verification: {verify_manifest(audit.manifest)}")
+        lines.append(f"[VERIFY] digest and signature consistent (key not pinned): {verify_manifest(audit.manifest)}")
         manifest_json = json.dumps(audit.manifest, indent=2, ensure_ascii=False)
     return "\n".join(lines), manifest_json
 

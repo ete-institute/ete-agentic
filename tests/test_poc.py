@@ -56,3 +56,28 @@ def test_signature_verifies_and_tampering_fails():
     tampered = dict(manifest)
     tampered["breach"] = {**manifest["breach"], "position_m": [0.0, 0.0, 0.0]}
     assert not verify_manifest(tampered)
+
+
+def test_resigned_forgery_fails_against_a_trusted_key():
+    import hashlib
+    from ete_agentic.poc import canonical
+    zone = high_voltage_zone()
+    fixes, events = sweep_stream(zone, edge_telemetry_stream())
+    signer = EvidenceSigner()
+    manifest = signer.sign_manifest(events[0], ["Drone-Alpha-01"], trust_reading(fixes, zone), sources=["s"])
+    trusted = signer.public_key_hex()
+    assert verify_manifest(manifest, trusted_public_key=trusted)
+
+    body = {k: v for k, v in manifest.items() if k not in ("digest", "signature")}
+    body["accountability_chain_root_first"] = ["Someone else"]
+    forger = EvidenceSigner()
+    forged = {**body, "digest": "sha256:" + hashlib.sha256(canonical(body)).hexdigest(),
+              "signature": {"scheme": "ed25519", "public_key": forger.public_key_hex(),
+                            "value": forger.key.sign(canonical(body)).hex()}}
+    assert verify_manifest(forged)                                # self-consistent only
+    assert not verify_manifest(forged, trusted_public_key=trusted)
+
+
+def test_malformed_manifest_returns_false():
+    for bad in ({}, {"digest": "x"}, {"digest": "x", "signature": None}):
+        assert verify_manifest(bad) is False
